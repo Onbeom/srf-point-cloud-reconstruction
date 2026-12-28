@@ -34,6 +34,15 @@ std::uint64_t looks(const srf_engine::msgs::nvblox_msgs::MeshBlock& block) {
   return hash;
 }
 
+// 자리가 갑자기 뛰었나. 위치 추정이 바퀴의 틀림을 고치는 것은 장마다 몇 cm 다
+//   shortcut: 문턱은 상수 — 바퀴가 심하게 미끄러지는 로봇에서 자꾸 비우면 매개변수로 뺀다
+bool jumped(const srf_engine::msgs::Transform& from, const srf_engine::msgs::Transform& to) {
+  constexpr double kDistance = 0.2, kAngle = 0.17;  // m · rad (10°)
+  const auto change = srf_engine::math::compose(srf_engine::math::inverse(from), to);
+  const auto& t = change.translation;
+  return std::hypot(t.x, t.y, t.z) > kDistance || 2.0 * std::acos(std::min(1.0, std::abs(change.rotation.w))) > kAngle;
+}
+
 constexpr std::size_t kPendingClouds = 25;  // TSDF 에 쌓을 차례를 기다리는 장 (초당 5 장이면 5 초 치, 장마다 1 MB 아래), 넘치면 오래된 것을 버린다
 
 // surface 토픽에서 불러온 지도의 점 (from 번째부터) 을 표시한다: rgb 의 맨 위 바이트 (안 쓰는 자리) = 1. 쓰는 쪽 (Viz) 이 불러온 것 · 지금 쌓은 것을 따로 켜고 끈다
@@ -621,6 +630,11 @@ void PointCloudReconstructionNode::mesh_loop() {
   }
 }
 
+bool PointCloudReconstructionNode::localizing() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return slam_mode_ == "localization";
+}
+
 void PointCloudReconstructionNode::integrate_loop() {
   constexpr double kPoseTimeout = 0.3;  // s
   constexpr double kPoseTimeoutBehind = 0.1;  // s: 밀린 장은 짧게 — 자세가 없는 동안 (켠 직후) 기다림이 장 간격보다 길면 영영 못 따라잡는다
@@ -698,6 +712,7 @@ void PointCloudReconstructionNode::integrate_loop() {
   };
   std::vector<std::array<float, 3>> points;
   std::vector<std::array<std::uint8_t, 3>> colors;
+  std::optional<srf_engine::msgs::Transform> localized;  // 위치 추정 중 마지막으로 쌓을 때의 map → odom
   std::optional<srf_engine::msgs::Transform> floor_fix;  // 마지막으로 찾은 바닥 보정과 그 시각
   double floor_fix_at = -1.0;
   while (true) {
@@ -783,6 +798,14 @@ void PointCloudReconstructionNode::integrate_loop() {
       if (++no_pose % 25 == 1) logger().warn("PointCloudReconstructionNode: 자세를 몰라 버린 장 %zu — %s", no_pose, error.what());
       continue;
     }
+    if (localizing()) try {  // 저장한 지도에서 위치만 찾을 때 map → odom 은 조금씩 바뀐다. 갑자기 뛰었으면 (지도를 불러온 뒤 initialpose · 놓쳤다 다시 찾음) 그 전 자세는 틀린 것이다
+        const auto newest = tf_buffer_.lookup_transform(map_frame_, odom_frame_.value()).transform;
+        const bool moved = localized && jumped(*localized, newest);
+        localized = newest;
+        if (moved) reset();  // 틀린 자세로 쌓은 벽은 지도에 없는 벽으로 남아 costmap 이 길을 막는다
+        if (moved || jumped(tf_buffer_.lookup_transform(map_frame_, odom_frame_.value(), cloud.header.stamp).transform, newest)) continue;  // 뛰기 전에 본 장
+      } catch (const std::exception&) {  // odom 이 없다 (자세를 다른 데서 받는다)
+      }
     if (keep) try {  // 고친 자세로 옮길 때 쓸 것: 그 시각의 odom 자세 둘
         const auto odom_from_cloud = tf_buffer_.lookup_transform(odom_frame_.value(), cloud.header.frame_id, cloud.header.stamp).transform;
         shot.odom_from_base = tf_buffer_.lookup_transform(odom_frame_.value(), base_frame_.value(), cloud.header.stamp).transform;

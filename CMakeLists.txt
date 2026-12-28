@@ -88,6 +88,7 @@ if(SRF_POINT_CLOUD_RECONSTRUCTION_BUILD_TESTS)
     tests/test_floor_fit.cpp
     tests/test_node_parameters.cpp
     tests/test_reconstruction_viewpoints.cpp
+    tests/test_reconstruction_relocalized.cpp
     ${SRF_ENGINE_SOURCE_DIR}/tests/test_main.cpp)
   target_include_directories(srf_point_cloud_reconstruction_tests PRIVATE ${SRF_ENGINE_SOURCE_DIR}/tests src)
   target_link_libraries(srf_point_cloud_reconstruction_tests PRIVATE srf_point_cloud_reconstruction::srf_point_cloud_reconstruction)

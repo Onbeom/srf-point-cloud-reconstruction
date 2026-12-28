@@ -126,6 +126,7 @@ class PointCloudReconstructionNode final : public srf_engine::Node {
   void publish_status();  // diagnostics: 밀려서 버린 장
   void points_loop();
   void integrate_loop();
+  [[nodiscard]] bool localizing() const;  // 저장한 지도에서 위치만 찾는 중 (slam_status)
   [[nodiscard]] bool mesh_wanted();
   [[nodiscard]] bool mesh_subscribed();
   [[nodiscard]] bool mesh_due();
